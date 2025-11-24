@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BusLine Pro Reservation System</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Lucide Icons for better UX -->
+    <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+        .bus-layout {
+            display: grid;
+            grid-template-columns: repeat(2, 48px) 16px repeat(2, 48px);
+            gap: 8px 0px;
+            justify-content: center;
+        }
+        .seat {
+            width: 48px;
+            height: 48px;
+            margin: 4px;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+        .seat-available {
+            background-color: #10B981; /* Green-500 */
+            color: white;
+        }
+        .seat-available:hover {
+            background-color: #059669; /* Green-600 */
+        }
+        .seat-selected {
+            background-color: #FACC15; /* Yellow-400 */
+            color: #1F2937; /* Gray-900 */
+            border: 2px solid #EAB308; /* Yellow-600 */
+            transform: scale(1.05);
+            animation: pulse 1s infinite alternate;
+        }
+        .seat-booked {
+            background-color: #9CA3AF; /* Gray-400 */
+            color: #4B5563; /* Gray-600 */
+            cursor: not-allowed;
+            opacity: 0.7;
+            pointer-events: none;
+        }
+        .driver-icon {
+            grid-column: 1 / 3;
+            width: 100%;
+            height: 48px;
+            background-color: #1F2937;
+            color: white;
+            border-radius: 8px 8px 0 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 14px;
+            font-weight: bold;
+            margin-bottom: 8px;
+        }
+        @keyframes pulse {
+            from { box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.7); }
+            to { box-shadow: 0 0 0 8px rgba(250, 204, 21, 0); }
+        }
+    </style>
+</head>
+<body class="bg-gray-100 p-4 sm:p-8">
+
+    <div class="max-w-4xl mx-auto bg-white rounded-xl shadow-2xl overflow-hidden">
+        
+        <!-- Header -->
+        <header class="flex justify-between items-center p-4 bg-gray-800 text-white rounded-t-xl shadow-lg">
+            <h1 class="text-2xl font-extrabold flex items-center">
+                <i data-lucide="bus-front" class="mr-2 h-6 w-6 text-yellow-400"></i> BusLine Pro
+            </h1>
+            <div class="flex items-center space-x-4">
+                <span class="text-sm font-medium opacity-70 flex items-center" id="user-id-display">
+                    <i data-lucide="user" class="w-4 h-4 mr-1"></i> Loading User...
+                </span>
+                <button
+                    onclick="setView('reservations')"
+                    class="px-3 py-1 bg-yellow-500 text-gray-900 font-bold rounded-full hover:bg-yellow-400 transition duration-150 shadow-md"
+                >
+                    My Tickets
+                </button>
+            </div>
+        </header>
+
+        <!-- Global Message Box -->
+        <div id="message-box" class="hidden p-4 text-white font-medium flex items-center"></div>
+
+        <main id="app-container" class="min-h-[60vh]">
+            <!-- Content will be injected here -->
+        </main>
+        
+        <!-- Footer -->
+        <footer class="p-4 bg-gray-100 text-center text-sm text-gray-500 border-t">
+            <p>Bus Reservation System (PHP/MySQL) by BusLine Pro</p>
+            <p class="mt-1">Backend: api.php | Database: bus_reservation_db</p>
+        </footer>
+    </div>
+
+    <!-- JavaScript Logic -->
+    <script>
+        // Initialize Lucide icons
+        lucide.createIcons();
+
+        // --- Global State ---
+        let state = {
+            currentView: 'routes', // 'routes', 'seats', 'reservations'
+            routes: [],
+            selectedRoute: null,
+            selectedDate: new Date().toISOString().split('T')[0],
+            selectedSeats: [],
+            bookedSeats: [],
+            isBooking: false
+        };
+
+        // --- Utility Functions ---
+
+        const API_URL = 'api.php';
+        
+        function showMessage(type, text) {
+            const box = document.getElementById('message-box');
+            const icon = type === 'success' 
+                ? '<i data-lucide="check-circle" class="w-5 h-5 mr-2"></i>' 
+                : '<i data-lucide="x-circle" class="w-5 h-5 mr-2"></i>';
+
+            box.className = `p-4 text-white font-medium flex items-center ${type === 'success' ? 'bg-green-500' : 'bg-red-500'}`;
+            box.innerHTML = icon + text;
+            box.classList.remove('hidden');
+
+            // Re-render icons
+            lucide.createIcons();
+
+            setTimeout(() => {
+                box.classList.add('hidden');
+                box.innerHTML = '';
+            }, 5000);
+        }
+
+        function formatDate(dateString) {
+            const options = { year: 'numeric', month: 'long', day: 'numeric' };
+            return new Date(dateString).toLocaleDateString(undefined, options);
+        }
+
+        function formatCurrency(amount) {
+            return new Intl.NumberFormat('en-US', {
+                style: 'currency',
+                currency: 'USD',
+            }).format(amount);
+        }
+        
+        async function fetchData(action, params = {}) {
+            const url = new URL(API_URL, window.location.href);
+            url.searchParams.append('action', action);
+            Object.keys(params).forEach(key => url.searchParams.append(key, params[key]));
+
+            const response = await fetch(url.toString());
+            if (!response.ok) {
+                throw new Error(`HTTP error! status: ${response.status}`);
+            }
+            return response.json();
+        }
+
+        async function postData(action, data) {
+            const url = new URL(API_URL, window.location.href);
+            url.searchParams.append('action', action);
+
+            const response = await fetch(url.toString(), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data)
+            });
+            if (!response.ok) {
+                throw new Error(`HTTP error! status: ${response.status}`);
+            }
+            return response.json();
+        }
+
+        // --- View Management ---
+
+        function setView(view) {
+            state.currentView = view;
+            render();
+        }
+
+        function render() {
+            const container = document.getElementById('app-container');
+            container.innerHTML = '';
+
+            // Update User ID (This is set in the PHP session in a real deployment)
+            // We simulate it here for display purposes.
+            document.getElementById('user-id-display').innerHTML = 
+                '<i data-lucide="user" class="w-4 h-4 mr-1"></i> User: ' + (sessionStorage.getItem('user_uuid') || 'DefaultID');
+            lucide.createIcons();
+
+            switch (state.currentView) {
+                case 'routes':
+                    renderRouteSelection(container);
+                    break;
+                case 'seats':
+                    renderSeatSelection(container);
+                    break;
+                case 'reservations':
+                    renderReservationList(container);
+                    break;
+            }
+        }
+
+        // --- 1. Route Selection View ---
+        async function fetchRoutesAndRender() {
+            const routeList = document.getElementById('route-list');
+            routeList.innerHTML = '<p class="text-center p-8 text-gray-500"><i data-lucide="loader-2" class="animate-spin inline mr-2"></i> Loading routes...</p>';
+            
+            try {
+                const response = await fetchData('getRoutes');
+                if (response.success) {
+                    state.routes = response.data;
+                    displayRoutes(routeList);
+                } else {
+                    routeList.innerHTML = `<p class="text-center p-8 text-red-500">Error: ${response.message}</p>`;
+                }
+            } catch (error) {
+                routeList.innerHTML = `<p class="text-center p-8 text-red-500">API Error: Cannot connect to PHP backend.</p>`;
+                console.error('Fetch routes error:', error);
+            }
+            lucide.createIcons();
+        }
+
+        function displayRoutes(container) {
+            if (state.routes.length === 0) {
+                container.innerHTML = '<p class="text-center p-8 bg-gray-50 rounded-lg">No routes available at the moment.</p>';
+                return;
+            }
+
+            container.className = 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6';
+            container.innerHTML = state.routes.map(route => `
+                <div class="bg-white p-6 rounded-xl shadow-xl hover:shadow-2xl transition duration-300 border-t-4 border-blue-500 flex flex-col justify-between">
+                    <div>
+                        <h3 class="text-xl font-extrabold text-gray-900 mb-2">
+                            ${route.source} <span class="text-blue-500">→</span> ${route.destination}
+                        </h3>
+                        <p class="text-sm text-gray-600 mb-4">
+                            Departure: <span class="font-medium text-gray-800">${route.departure_time.substring(0, 5)}</span>
+                        </p>
+                        <p class="text-3xl font-bold text-green-600 mb-4">
+                            ${formatCurrency(parseFloat(route.price))}
+                        </p>
+                    </div>
+                    <button
+                        onclick="handleSelectRoute(${route.id})"
+                        class="w-full mt-4 bg-blue-600 text-white py-2 rounded-lg font-semibold hover:bg-blue-700 transition duration-150 shadow-lg"
+                    >
+                        Book Seats
+                    </button>
+                </div>
+            `).join('');
+        }
+
+        function handleSelectRoute(routeId) {
+            state.selectedRoute = state.routes.find(r => parseInt(r.id) === routeId);
+            state.selectedSeats = []; // Clear previous selection
+            setView('seats');
+        }
+
+        function renderRouteSelection(container) {
+            const today = new Date().toISOString().split('T')[0];
+            container.innerHTML = `
+                <div class="p-6">
+                    <h2 class="text-3xl font-bold mb-6 text-gray-800">1. Select Route & Date</h2>
+                    
+                    <div class="mb-8 flex items-center space-x-4 p-4 bg-white rounded-lg shadow-inner border border-gray-200">
+                        <label for="travelDate" class="font-semibold flex items-center text-gray-600">
+                            <i data-lucide="calendar-days" class="w-5 h-5 mr-2"></i> Travel Date:
+                        </label>
+                        <input
+                            type="date"
+                            id="travelDate"
+                            value="${state.selectedDate}"
+                            min="${today}"
+                            onchange="state.selectedDate = this.value; fetchRoutesAndRender();"
+                            class="p-2 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 transition"
+                        />
+                    </div>
+
+                    <div id="route-list"></div>
+                </div>
+            `;
+            // Initial fetch
+            fetchRoutesAndRender();
+        }
+
+        // --- 2. Seat Selection View ---
+
+        async function fetchBookedSeats() {
+            const route = state.selectedRoute;
+            const date = state.selectedDate;
+            document.getElementById('seat-layout-container').innerHTML = 
+                '<div class="flex justify-center items-center h-40"><i data-lucide="loader-2" class="animate-spin w-8 h-8 text-blue-500"></i></div>';
+            lucide.createIcons();
+
+            try {
+                const response = await fetchData('getSeats', { route_id: route.id, date: date });
+                if (response.success) {
+                    state.bookedSeats = response.data.bookedSeats.map(s => s.toUpperCase());
+                } else {
+                    showMessage('error', `Failed to load seats: ${response.message}`);
+                    state.bookedSeats = [];
+                }
+            } catch (error) {
+                showMessage('error', 'API Error: Could not fetch seat data from backend.');
+                state.bookedSeats = [];
+            } finally {
+                renderSeatLayout();
+            }
+        }
+
+        function generateSeatLayout(totalSeats) {
+            const seats = [];
+            const rows = Math.ceil(totalSeats / 4);
+            const rowLetters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+            for (let r = 0; r < rows; r++) {
+                const row = rowLetters[r];
+                for (let i = 1; i <= 4; i++) {
+                    const seatId = `${row}${i}`;
+                    if (seats.length < totalSeats) {
+                        seats.push(seatId);
+                    }
+                }
+            }
+            return seats;
+        }
+
+        function getSeatState(seatId) {
+            if (state.bookedSeats.includes(seatId)) return 'booked';
+            if (state.selectedSeats.includes(seatId)) return 'selected';
+            return 'available';
+        }
+
+        function toggleSeat(seatId) {
+            if (getSeatState(seatId) === 'booked') return;
+
+            const index = state.selectedSeats.indexOf(seatId);
+            if (index > -1) {
+                state.selectedSeats.splice(index, 1);
+            } else {
+                state.selectedSeats.push(seatId);
+            }
+            renderSeatLayout();
+            updateBookingSummary();
+        }
+
+        function renderSeatLayout() {
+            const route = state.selectedRoute;
+            const allSeats = generateSeatLayout(parseInt(route.total_seats));
+            const layoutContainer = document.getElementById('seat-layout-container');
+            const seatMapDiv = document.createElement('div');
+            seatMapDiv.className = 'flex justify-center';
+            seatMapDiv.innerHTML = `
+                <div class="flex flex-col items-center border-4 border-gray-700 bg-gray-100 p-4 rounded-xl">
+                    <div class="driver-icon">DRIVER</div>
+                    <div class="bus-layout" id="seat-map-grid"></div>
+                    <div class="mt-4 text-sm text-gray-500">Total Available: ${route.total_seats - state.bookedSeats.length}</div>
+                </div>
+            `;
+            layoutContainer.innerHTML = '';
+            layoutContainer.appendChild(seatMapDiv);
+            
+            const grid = document.getElementById('seat-map-grid');
+            allSeats.forEach((seatId, index) => {
+                const seatDiv = document.createElement('div');
+                const seatState = getSeatState(seatId);
+                let classes = 'seat text-sm';
+
+                switch (seatState) {
+                    case 'available': classes += ' seat-available'; break;
+                    case 'selected': classes += ' seat-selected'; break;
+                    case 'booked': classes += ' seat-booked'; break;
+                }
+
+                seatDiv.className = classes;
+                seatDiv.textContent = seatId;
+                seatDiv.onclick = () => toggleSeat(seatId);
+                grid.appendChild(seatDiv);
+
+                // Add Aisle space after the second seat in each row (index + 1) % 4 === 2
+                if ((index + 1) % 4 === 2 && index < allSeats.length - 1) {
+                    const aisle = document.createElement('div');
+                    aisle.style.width = '16px';
+                    aisle.style.height = '48px';
+                    grid.appendChild(aisle);
+                }
+            });
+
+            updateBookingSummary();
+        }
+
+        function updateBookingSummary() {
+            const route = state.selectedRoute;
+            const summaryDiv = document.getElementById('booking-summary-content');
+
+            const total = state.selectedSeats.length * parseFloat(route.price);
+            
+            summaryDiv.innerHTML = `
+                <div class="space-y-3 mb-6 text-gray-700">
+                    <p class="flex justify-between font-medium">Route: <span class="font-bold">${route.source} → ${route.destination}</span></p>
+                    <p class="flex justify-between">Date: <span class="font-medium">${formatDate(state.selectedDate)}</span></p>
+                    <p class="flex justify-between">Price per seat: <span class="font-medium text-green-700">${formatCurrency(parseFloat(route.price))}</span></p>
+                    <p class="flex justify-between font-bold text-lg pt-2 border-t border-blue-200">
+                        Selected Seats: 
+                        <span class="text-blue-600">${state.selectedSeats.length}</span>
+                    </p>
+                    <p class="font-mono text-sm break-all">
+                        Seats: ${state.selectedSeats.length > 0 ? state.selectedSeats.join(', ') : 'None'}
+                    </p>
+                </div>
+
+                <div class="pt-4 border-t-2 border-blue-300">
+                    <p class="text-2xl font-extrabold text-gray-900 flex justify-between">
+                        Total: 
+                        <span class="text-3xl text-red-600">${formatCurrency(total)}</span>
+                    </p>
+                </div>
+
+                <button
+                    id="confirm-booking-btn"
+                    onclick="handleBookSeats()"
+                    ${state.selectedSeats.length === 0 || state.isBooking ? 'disabled' : ''}
+                    class="w-full mt-6 py-3 rounded-lg font-bold text-white shadow-lg transition duration-150 flex items-center justify-center 
+                    ${state.selectedSeats.length === 0 || state.isBooking ? 'bg-gray-400 cursor-not-allowed' : 'bg-red-600 hover:bg-red-700'}"
+                >
+                    ${state.isBooking ? '<i data-lucide="loader-2" class="animate-spin w-5 h-5 mr-2"></i> Processing...' : '<i data-lucide="ticket" class="w-5 h-5 mr-2"></i> Confirm Booking'}
+                </button>
+            `;
+            lucide.createIcons();
+        }
+
+        async function handleBookSeats() {
+            if (state.selectedSeats.length === 0 || state.isBooking) return;
+
+            state.isBooking = true;
+            document.getElementById('confirm-booking-btn').disabled = true;
+            updateBookingSummary(); // Update button to 'Processing...'
+
+            const route = state.selectedRoute;
+            const total = state.selectedSeats.length * parseFloat(route.price);
+            const bookingData = {
+                route_id: parseInt(route.id),
+                date: state.selectedDate,
+                seats: state.selectedSeats.sort(),
+                total_price: total
+            };
+
+            try {
+                const response = await postData('bookSeats', bookingData);
+                
+                if (response.success) {
+                    showMessage('success', `Success! Booked ${state.selectedSeats.length} seat(s). Total: ${formatCurrency(total)}.`);
+                    state.selectedSeats = [];
+                    setView('reservations');
+                } else {
+                    showMessage('error', `Booking failed: ${response.message}`);
+                    // Force refresh of seats if conflict occurred
+                    await fetchBookedSeats(); 
+                }
+            } catch (error) {
+                showMessage('error', 'API Error: Could not complete booking transaction.');
+                console.error('Booking error:', error);
+            } finally {
+                state.isBooking = false;
+                updateBookingSummary();
+            }
+        }
+
+        function renderSeatSelection(container) {
+            const route = state.selectedRoute;
+            if (!route) { setView('routes'); return; }
+
+            container.innerHTML = `
+                <div class="p-6">
+                    <button 
+                        onclick="setView('routes')"
+                        class="text-blue-600 hover:text-blue-800 flex items-center mb-4 font-medium"
+                    >
+                        <span class="text-xl mr-2">←</span> Back to Routes
+                    </button>
+                    <h2 class="text-3xl font-bold text-gray-800 mb-2">2. Select Your Seats</h2>
+                    <p class="text-lg text-gray-600 mb-6">
+                        ${route.source} → ${route.destination} on ${formatDate(state.selectedDate)} @ ${route.departure_time.substring(0, 5)}
+                    </p>
+                    
+                    <div class="flex flex-col lg:flex-row gap-6">
+                        
+                        <!-- Seat Layout -->
+                        <div class="lg:w-2/3 p-6 bg-white rounded-xl shadow-2xl">
+                            <h3 class="text-xl font-bold mb-4 text-gray-700 border-b pb-2">Bus Layout (Max ${route.total_seats} Seats)</h3>
+                            
+                            <div class="mb-4 flex justify-center space-x-4 text-sm text-gray-600">
+                                <div class="flex items-center"><span class="w-3 h-3 rounded-full bg-green-500 mr-2"></span> Available</div>
+                                <div class="flex items-center"><span class="w-3 h-3 rounded-full bg-yellow-400 mr-2"></span> Selected</div>
+                                <div class="flex items-center"><span class="w-3 h-3 rounded-full bg-gray-400 mr-2"></span> Booked</div>
+                            </div>
+
+                            <div id="seat-layout-container"></div>
+                        </div>
+                        
+                        <!-- Summary and Booking -->
+                        <div class="lg:w-1/3 p-6 bg-blue-50 rounded-xl shadow-xl border border-blue-200 flex flex-col justify-between">
+                            <h3 class="text-xl font-bold text-blue-800 mb-4 border-b border-blue-200 pb-2">Booking Summary</h3>
+                            <div id="booking-summary-content"></div>
+                        </div>
+                    </div>
+                </div>
+            `;
+            fetchBookedSeats();
+            lucide.createIcons();
+        }
+
+        // --- 3. User Reservations View ---
+
+        async function fetchReservationsAndRender(container) {
+            container.innerHTML = `
+                <div class="flex justify-center items-center h-40">
+                    <i data-lucide="loader-2" class="animate-spin w-8 h-8 text-blue-500"></i>
+                </div>
+            `;
+            lucide.createIcons();
+
+            try {
+                const response = await fetchData('getReservations');
+                
+                if (response.success && response.data.length > 0) {
+                    container.innerHTML = `
+                        <div class="space-y-4">
+                            ${response.data.map(r => `
+                                <div class="bg-white p-6 rounded-xl shadow-lg border-l-4 border-green-500">
+                                    <div class="flex justify-between items-start mb-2">
+                                        <h3 class="text-xl font-bold text-gray-800">${r.source} → ${r.destination}</h3>
+                                        <span class="text-xs font-semibold px-3 py-1 bg-green-100 text-green-800 rounded-full">
+                                            CONFIRMED
+                                        </span>
+                                    </div>
+                                    
+                                    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm text-gray-600">
+                                        <p><strong>Date:</strong> ${formatDate(r.travel_date)}</p>
+                                        <p><strong>Time:</strong> ${r.departure_time.substring(0, 5)}</p>
+                                        <p><strong>Seats:</strong> <span class="font-mono font-bold text-gray-900">${r.seats_booked}</span></p>
+                                        <p><strong>Total:</strong> <span class="font-bold text-lg text-red-600">${formatCurrency(parseFloat(r.total_price))}</span></p>
+                                    </div>
+                                    <p class="text-xs text-gray-400 mt-3 border-t pt-2">
+                                        Booking ID: ${r.id} | User ID: ${r.user_identifier}
+                                    </p>
+                                </div>
+                            `).join('')}
+                        </div>
+                    `;
+                } else {
+                    container.innerHTML = `
+                        <div class="text-center p-10 bg-gray-50 rounded-lg border border-dashed border-gray-300">
+                            <i data-lucide="x-circle" class="w-10 h-10 text-red-400 mx-auto mb-3"></i>
+                            <p class="text-xl font-semibold text-gray-600">No tickets found.</p>
+                            <p class="text-gray-500">Book your first trip now!</p>
+                        </div>
+                    `;
+                }
+            } catch (error) {
+                container.innerHTML = `<p class="text-center p-8 text-red-500">API Error: Cannot fetch reservations from PHP backend.</p>`;
+                console.error('Fetch reservations error:', error);
+            }
+            lucide.createIcons();
+        }
+
+        function renderReservationList(container) {
+            container.innerHTML = `
+                <div class="p-6">
+                    <button 
+                        onclick="setView('routes')"
+                        class="text-blue-600 hover:text-blue-800 flex items-center mb-4 font-medium"
+                    >
+                        <span class="text-xl mr-2">←</span> Back to Booking
+                    </button>
+                    <h2 class="text-3xl font-bold text-gray-800 mb-6 flex items-center">
+                        <i data-lucide="ticket" class="w-7 h-7 mr-2 text-blue-500"></i> My Confirmed Reservations
+                    </h2>
+                    <div id="reservation-list-content"></div>
+                </div>
+            `;
+            fetchReservationsAndRender(document.getElementById('reservation-list-content'));
+            lucide.createIcons();
+        }
+
+        // --- Initialization ---
+        window.onload = function() {
+            // Get user identifier from PHP session (set via api.php or db_config.php on first load)
+            // Simulating a first call to get the user ID
+            fetchData('getRoutes').then(() => {
+                 // In a real scenario, the PHP script would set a session UUID.
+                 // We rely on the PHP files being loaded to start the session.
+                 // For client-side display, we'll store a simple UUID in sessionStorage.
+                 if (!sessionStorage.getItem('user_uuid')) {
+                    sessionStorage.setItem('user_uuid', 'USER_' + Math.random().toString(36).substring(2, 10).toUpperCase());
+                 }
+                 render();
+            }).catch(() => {
+                // If API fails, render the routes view but with the error message.
+                render();
+            });
+           
+        };
+    </script>
+</body>
+</html>
